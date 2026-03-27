@@ -1,0 +1,196 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Agent Forge — Agentic Workflow Platform</title>
+    <meta name="description" content="An agentic workflow platform featuring multi-agent orchestration, visual workflow building, and task-based goal decomposition.">
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/jerosoler/Drawflow/dist/drawflow.min.css">
+    <link rel="stylesheet" href="css/styles.css">
+</head>
+<body>
+    <header>
+        <h1>Agent Forge</h1>
+        <span class="subtitle">Agentic Workflow Platform</span>
+    </header>
+
+    <nav class="tabs">
+        <button class="tab active" data-tab="single-agent">Single Agent</button>
+        <button class="tab" data-tab="orchestration">Multi-Agent</button>
+        <button class="tab" data-tab="workflow-builder">Workflow Builder</button>
+        <button class="tab" data-tab="task-decomposer">Task Decomposer</button>
+    </nav>
+
+    <div class="container">
+        <!-- Single Agent Tab -->
+        <div id="single-agent" class="tab-content active">
+            <div class="status">
+                <span class="status-dot" id="status-dot"></span>
+                <span id="status-text">Ready</span>
+                <button class="btn" id="ws-toggle" style="margin-left: auto; padding: 0.4rem 0.8rem; font-size: 0.8rem;">Mode: REST</button>
+            </div>
+
+            <div class="input-group">
+                <textarea id="agent-input" placeholder="Ask the agent anything... It has access to a calculator and text analyzer." rows="2"></textarea>
+                <button class="btn" id="agent-run">Run</button>
+            </div>
+
+            <div class="output" id="agent-output">
+                <div class="event event-thinking">
+                    <div class="event-content">Run a prompt to see the agent in action. It will use tools when needed and show its reasoning step by step.</div>
+                </div>
+            </div>
+
+            <div class="examples">
+                <span class="example-chip" data-prompt="What is (42 * 17) + (99 / 3)?">Math: (42 * 17) + (99 / 3)</span>
+                <span class="example-chip" data-prompt="Analyze this text for keywords: Agent-based systems represent a paradigm shift in AI, enabling autonomous decision-making through tool use and multi-step reasoning.">Analyze text for keywords</span>
+                <span class="example-chip" data-prompt="Count the words and sentences in: The quick brown fox jumps over the lazy dog. It was a bright cold day in April, and the clocks were striking thirteen.">Count words & sentences</span>
+                <span class="example-chip" data-prompt="Calculate 2 to the power of 10, then tell me how many characters are in the result">Multi-tool chain</span>
+            </div>
+        </div>
+
+        <!-- Multi-Agent Tab -->
+        <div id="orchestration" class="tab-content">
+            <div class="status">
+                <span class="status-dot" id="orch-status-dot"></span>
+                <span id="orch-status-text">Ready</span>
+                <div style="margin-left: auto; display: flex; gap: 0.5rem;">
+                    <button class="btn orch-mode-btn active" data-mode="pipeline" style="padding: 0.4rem 0.8rem; font-size: 0.8rem;">Pipeline</button>
+                    <button class="btn orch-mode-btn" data-mode="supervisor" style="padding: 0.4rem 0.8rem; font-size: 0.8rem; background: var(--surface-2);">Supervisor</button>
+                </div>
+            </div>
+
+            <p style="color: var(--text-muted); font-size: 0.85rem; margin-bottom: 1rem;">
+                <strong>Pipeline:</strong> Researcher → Writer → Critic (sequential handoff)<br>
+                <strong>Supervisor:</strong> Planner delegates to specialists, then synthesizes results
+            </p>
+
+            <div class="input-group">
+                <textarea id="orch-input" placeholder="Enter a goal for the multi-agent team..." rows="2"></textarea>
+                <button class="btn" id="orch-run">Run</button>
+            </div>
+
+            <div class="output" id="orch-output">
+                <div class="event event-thinking">
+                    <div class="event-content">Enter a goal and choose a mode. Watch multiple agents collaborate — each with a specialized role — to produce a final result.</div>
+                </div>
+            </div>
+
+            <div class="examples">
+                <span class="example-chip orch-example" data-prompt="Write a brief analysis of the pros and cons of microservices architecture">Microservices analysis</span>
+                <span class="example-chip orch-example" data-prompt="Explain how WebSockets work and when to use them vs Server-Sent Events">WebSockets vs SSE</span>
+                <span class="example-chip orch-example" data-prompt="Create a guide on Python async/await best practices">Python async guide</span>
+            </div>
+        </div>
+
+        <!-- Workflow Builder Tab -->
+        <div id="workflow-builder" class="tab-content">
+            <div class="wf-toolbar">
+                <input type="text" id="workflow-name" placeholder="Workflow name..." value="My Workflow">
+                <button class="btn" id="btn-save">Save</button>
+                <button class="btn" id="btn-load" style="background: var(--surface-2);">Load</button>
+                <button class="btn" id="btn-clear" style="background: var(--surface-2);">Clear</button>
+                <div style="flex: 1;"></div>
+                <input type="text" id="run-input" placeholder="Input for workflow run..." style="width: 250px;">
+                <button class="btn" id="btn-run" style="background: var(--success);">Run</button>
+            </div>
+
+            <div class="wf-layout">
+                <!-- Left: Node palette -->
+                <div class="wf-sidebar">
+                    <h3>Nodes</h3>
+                    <div class="node-palette-item" draggable="true" data-node="input-node">
+                        <span class="node-icon">📥</span> Input
+                    </div>
+                    <div class="node-palette-item" draggable="true" data-node="output-node">
+                        <span class="node-icon">📤</span> Output
+                    </div>
+
+                    <h3 style="margin-top: 0.75rem;">Agents</h3>
+                    <div class="node-palette-item" draggable="true" data-node="agent-node" data-role="researcher">
+                        <span class="node-icon">🔍</span> Researcher
+                    </div>
+                    <div class="node-palette-item" draggable="true" data-node="agent-node" data-role="writer">
+                        <span class="node-icon">✍️</span> Writer
+                    </div>
+                    <div class="node-palette-item" draggable="true" data-node="agent-node" data-role="critic">
+                        <span class="node-icon">📝</span> Critic
+                    </div>
+                    <div class="node-palette-item" draggable="true" data-node="agent-node" data-role="assistant">
+                        <span class="node-icon">🤖</span> Assistant
+                    </div>
+
+                    <h3 style="margin-top: 0.75rem;">Tools</h3>
+                    <div class="node-palette-item" draggable="true" data-node="tool-node" data-tool="calculator">
+                        <span class="node-icon">🧮</span> Calculator
+                    </div>
+                    <div class="node-palette-item" draggable="true" data-node="tool-node" data-tool="text_analyzer">
+                        <span class="node-icon">📊</span> Text Analyzer
+                    </div>
+
+                    <h3 style="margin-top: 0.75rem;">Logic</h3>
+                    <div class="node-palette-item" draggable="true" data-node="condition-node">
+                        <span class="node-icon">🔀</span> Condition
+                    </div>
+                </div>
+
+                <!-- Center: Drawflow canvas -->
+                <div class="wf-canvas">
+                    <div id="drawflow"></div>
+                </div>
+
+                <!-- Right: Config + output -->
+                <div class="wf-right">
+                    <h3>Node Config</h3>
+                    <div id="node-config">
+                        <p style="color: var(--text-muted); font-size: 0.85rem;">Select a node to configure it.</p>
+                    </div>
+
+                    <h3 style="margin-top: 1rem;">Run Output</h3>
+                    <div class="output" id="run-output" style="min-height: 100px; max-height: 250px; font-size: 0.75rem;"></div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Task Decomposer Tab -->
+        <div id="task-decomposer" class="tab-content">
+            <div class="status">
+                <span class="status-dot" id="task-status-dot"></span>
+                <span id="task-status-text">Ready</span>
+            </div>
+
+            <p style="color: var(--text-muted); font-size: 0.85rem; margin-bottom: 1rem;">
+                Give the system a high-level goal. It will decompose it into steps, execute each one, and re-plan if needed.
+            </p>
+
+            <div class="input-group">
+                <textarea id="task-input" placeholder="Enter a high-level goal..." rows="2"></textarea>
+                <button class="btn" id="task-run">Run</button>
+            </div>
+
+            <!-- Plan visualization -->
+            <div id="task-plan" style="margin-bottom: 1rem; display: none;">
+                <h3 style="font-size: 0.85rem; color: var(--text-muted); margin-bottom: 0.5rem;">Plan</h3>
+                <div id="task-plan-steps" class="output" style="min-height: auto; max-height: 200px;"></div>
+            </div>
+
+            <div class="output" id="task-output">
+                <div class="event event-thinking">
+                    <div class="event-content">Enter a goal like "Write a comparison of REST vs GraphQL APIs" and watch the system plan, execute, and synthesize.</div>
+                </div>
+            </div>
+
+            <div class="examples">
+                <span class="example-chip task-example" data-prompt="Write a brief comparison of REST vs GraphQL APIs with pros and cons of each">REST vs GraphQL</span>
+                <span class="example-chip task-example" data-prompt="Create a beginner's guide to Docker containers: what they are, why use them, and basic commands">Docker guide</span>
+                <span class="example-chip task-example" data-prompt="Analyze the trade-offs between SQL and NoSQL databases for a real-time chat application">SQL vs NoSQL for chat</span>
+            </div>
+        </div>
+    </div>
+
+    <script src="https://cdn.jsdelivr.net/gh/jerosoler/Drawflow/dist/drawflow.min.js"></script>
+    <script src="js/ws-client.js"></script>
+    <script src="js/workflow-builder.js"></script>
+    <script src="js/app.js"></script>
+</body>
+</html>
