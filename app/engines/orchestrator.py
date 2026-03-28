@@ -89,23 +89,25 @@ class PipelineOrchestrator:
                 data={"input_preview": current_input[:200]},
             )
 
-            result = await agent.run(current_input)
-
-            for evt in result.events:
+            # Stream individual agent events in real-time
+            answer = ""
+            async for evt in agent.run_stream(current_input):
                 yield OrchestratorEvent(
                     type=evt.type.value, agent_name=evt.agent_name, data=evt.data
                 )
+                if evt.type.value == "answer":
+                    answer = evt.data.get("content", "")
 
             yield OrchestratorEvent(
                 type="agent_complete",
                 agent_name=agent.name,
-                data={"output_preview": result.answer[:200], "iterations": result.iterations},
+                data={"output_preview": answer[:200]},
             )
 
-            agent_outputs[agent.name] = result.answer
+            agent_outputs[agent.name] = answer
             current_input = (
                 f"Previous agent ({agent.name}) produced the following output:\n\n"
-                f"{result.answer}\n\n"
+                f"{answer}\n\n"
                 f"Original goal: {initial_input}"
             )
 
@@ -237,12 +239,16 @@ class SupervisorOrchestrator:
         )
 
         yield OrchestratorEvent(type="agent_start", agent_name="supervisor", data={"phase": "planning"})
-        plan_result = await self.supervisor.run(supervisor_prompt)
+        plan_answer = ""
+        async for evt in self.supervisor.run_stream(supervisor_prompt):
+            yield OrchestratorEvent(type=evt.type.value, agent_name=evt.agent_name, data=evt.data)
+            if evt.type.value == "answer":
+                plan_answer = evt.data.get("content", "")
         yield OrchestratorEvent(
-            type="agent_complete", agent_name="supervisor", data={"plan": plan_result.answer[:500]}
+            type="agent_complete", agent_name="supervisor", data={"plan": plan_answer[:500]}
         )
 
-        delegations = _parse_delegations(plan_result.answer)
+        delegations = _parse_delegations(plan_answer)
 
         for agent_name, task in delegations:
             specialist = self.specialists.get(agent_name)
@@ -261,16 +267,17 @@ class SupervisorOrchestrator:
                     f"- {name}: {output[:200]}" for name, output in agent_outputs.items()
                 )
 
-            result = await specialist.run(f"{task}{context_str}")
-
-            for evt in result.events:
+            answer = ""
+            async for evt in specialist.run_stream(f"{task}{context_str}"):
                 yield OrchestratorEvent(type=evt.type.value, agent_name=evt.agent_name, data=evt.data)
+                if evt.type.value == "answer":
+                    answer = evt.data.get("content", "")
 
             yield OrchestratorEvent(
                 type="agent_complete", agent_name=agent_name,
-                data={"output_preview": result.answer[:200]},
+                data={"output_preview": answer[:200]},
             )
-            agent_outputs[agent_name] = result.answer
+            agent_outputs[agent_name] = answer
 
         synthesis_prompt = (
             f"Original goal: {goal}\n\n"
@@ -280,23 +287,31 @@ class SupervisorOrchestrator:
         )
 
         yield OrchestratorEvent(type="agent_start", agent_name="supervisor", data={"phase": "synthesis"})
-        synthesis = await self.supervisor.run(synthesis_prompt)
+        synthesis_answer = ""
+        async for evt in self.supervisor.run_stream(synthesis_prompt):
+            yield OrchestratorEvent(type=evt.type.value, agent_name=evt.agent_name, data=evt.data)
+            if evt.type.value == "answer":
+                synthesis_answer = evt.data.get("content", "")
         yield OrchestratorEvent(
             type="agent_complete", agent_name="supervisor",
-            data={"output_preview": synthesis.answer[:200]},
+            data={"output_preview": synthesis_answer[:200]},
         )
 
         yield OrchestratorEvent(
             type="orchestration_complete", agent_name="orchestrator",
-            data={"final_output": synthesis.answer},
+            data={"final_output": synthesis_answer},
         )
 
 
 def _parse_delegations(plan_text: str) -> list[tuple[str, str]]:
     """Extract DELEGATE [agent]: [task] pairs from supervisor's plan."""
+    import re
     delegations: list[tuple[str, str]] = []
     for line in plan_text.split("\n"):
         line = line.strip()
+        # Strip leading numbering like "1.", "1)", "- ", "* ", etc.
+        line = re.sub(r'^[\d]+[.)]\s*', '', line).strip()
+        line = re.sub(r'^[-*]\s*', '', line).strip()
         if line.upper().startswith("DELEGATE"):
             rest = line[len("DELEGATE"):].strip()
             if ":" in rest:

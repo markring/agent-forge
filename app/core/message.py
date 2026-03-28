@@ -40,6 +40,7 @@ class ToolResult:
 
 class AgentEventType(str, Enum):
     THINKING = "thinking"
+    TOKEN = "token"
     TOOL_CALL = "tool_call"
     TOOL_RESULT = "tool_result"
     ANSWER = "answer"

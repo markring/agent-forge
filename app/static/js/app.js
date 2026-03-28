@@ -15,63 +15,113 @@ document.addEventListener('DOMContentLoaded', () => {
     const agentInput = document.getElementById('agent-input');
     const agentBtn = document.getElementById('agent-run');
     const agentOutput = document.getElementById('agent-output');
-    const statusDot = document.getElementById('status-dot');
-    const statusText = document.getElementById('status-text');
 
-    const wsToggle = document.getElementById('ws-toggle');
-    let useWebSocket = false;
-    let wsClient = null;
+    const agentWS = new AgentWSClient(
+        (event) => handleAgentEvent(event),
+        (status) => updateStatus('status-dot', 'status-text', status)
+    );
+    agentWS.connect();
 
-    wsToggle.addEventListener('click', () => {
-        useWebSocket = !useWebSocket;
-        wsToggle.textContent = useWebSocket ? 'Mode: WebSocket' : 'Mode: REST';
-        if (useWebSocket) {
-            connectWS();
-        } else if (wsClient) {
-            wsClient.disconnect();
-            updateStatus('status-dot', 'status-text', 'disconnected');
+    function handleAgentEvent(event) {
+        // Flow bar highlighting
+        if (event.type === 'thinking') flowActivate('agent-flow', 'llm');
+        else if (event.type === 'tool_call') flowActivate('agent-flow', 'tool');
+        else if (event.type === 'tool_result') flowActivate('agent-flow', 'result');
+        else if (event.type === 'token') flowActivate('agent-flow', 'answer');
+        else if (event.type === 'answer') flowComplete('agent-flow');
+
+        switch (event.type) {
+            case 'thinking': {
+                const div = document.createElement('div');
+                div.className = 'event event-thinking';
+                div.innerHTML = '<div class="event-content"><span class="spinner"></span> Thinking...</div>';
+                agentOutput.appendChild(div);
+                break;
+            }
+            case 'token': {
+                let streamDiv = agentOutput.querySelector('.streaming-text');
+                if (!streamDiv) {
+                    const wrapper = document.createElement('div');
+                    wrapper.className = 'event event-answer';
+                    const label = document.createElement('div');
+                    label.className = 'event-label';
+                    label.textContent = event.agent_name ? `${event.agent_name}` : 'Agent';
+                    label.style.color = AGENT_COLORS[event.agent_name] || AGENT_COLORS.default;
+                    streamDiv = document.createElement('div');
+                    streamDiv.className = 'event-content streaming-text';
+                    wrapper.appendChild(label);
+                    wrapper.appendChild(streamDiv);
+                    agentOutput.appendChild(wrapper);
+                }
+                streamDiv.textContent += event.data.token || event.data.content || '';
+                break;
+            }
+            case 'tool_call': {
+                const div = document.createElement('div');
+                div.className = 'event event-tool_call';
+                const agentColor = AGENT_COLORS[event.agent_name] || AGENT_COLORS.default;
+                div.innerHTML = `<div class="event-label" style="color:${agentColor}">🔧 ${event.agent_name || 'Agent'} → ${event.data.tool}</div>` +
+                    `<div class="event-content">${JSON.stringify(event.data.arguments, null, 2)}</div>`;
+                agentOutput.appendChild(div);
+                break;
+            }
+            case 'tool_result': {
+                const div = document.createElement('div');
+                div.className = 'event event-tool_result';
+                div.innerHTML = `<div class="event-label">✅ ${event.data.tool} result</div>` +
+                    `<div class="event-content">${event.data.result}</div>`;
+                agentOutput.appendChild(div);
+                break;
+            }
+            case 'answer': {
+                // Remove streaming div if present, replace with final
+                const existing = agentOutput.querySelector('.streaming-text');
+                if (existing) existing.closest('.event').remove();
+                // Remove thinking indicators
+                agentOutput.querySelectorAll('.event-thinking').forEach(el => el.remove());
+                const div = document.createElement('div');
+                div.className = 'event event-answer';
+                const agentColor = AGENT_COLORS[event.agent_name] || AGENT_COLORS.default;
+                div.innerHTML = `<div class="event-label" style="color:${agentColor}">💡 ${event.agent_name || 'Agent'}</div>` +
+                    `<div class="event-content" style="white-space:pre-wrap">${event.data.content}</div>`;
+                agentOutput.appendChild(div);
+                agentBtn.disabled = false;
+                updateStatus('status-dot', 'status-text', 'connected');
+                break;
+            }
+            case 'error': {
+                const div = document.createElement('div');
+                div.className = 'event event-error';
+                div.innerHTML = `<div class="event-label">❌ Error</div><div class="event-content">${event.data.message}</div>`;
+                agentOutput.appendChild(div);
+                agentBtn.disabled = false;
+                updateStatus('status-dot', 'status-text', 'connected');
+                break;
+            }
+            default: {
+                const div = document.createElement('div');
+                div.className = `event event-${event.type}`;
+                const agentColor = AGENT_COLORS[event.agent_name] || AGENT_COLORS.default;
+                div.innerHTML = `<div class="event-label" style="color:${agentColor}">${event.agent_name || ''}: ${event.type}</div>` +
+                    `<div class="event-content">${JSON.stringify(event.data)}</div>`;
+                agentOutput.appendChild(div);
+            }
         }
-    });
-
-    function connectWS() {
-        wsClient = new AgentWSClient(
-            (event) => renderEvent(event, agentOutput),
-            (status) => updateStatus('status-dot', 'status-text', status)
-        );
-        wsClient.connect();
+        agentOutput.scrollTop = agentOutput.scrollHeight;
     }
 
-    agentBtn.addEventListener('click', async () => {
+    agentBtn.addEventListener('click', () => {
         const input = agentInput.value.trim();
         if (!input) return;
-
         agentOutput.innerHTML = '';
         agentBtn.disabled = true;
+        flowReset('agent-flow');
+        flowActivate('agent-flow', 'prompt');
         updateStatus('status-dot', 'status-text', 'running');
-
-        if (useWebSocket && wsClient) {
-            wsClient.send(input);
-        } else {
-            try {
-                const { ok, data } = await safeFetch('api/agents/run', {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ input, agent_name: 'default' }),
-                });
-                if (!ok) {
-                    renderEvent({ type: 'error', agent_name: 'system', data: { message: data.detail || 'Request failed' } }, agentOutput);
-                } else {
-                    data.events.forEach(e => renderEvent(e, agentOutput));
-                }
-            } catch (err) {
-                renderEvent({ type: 'error', agent_name: 'system', data: { message: err.message } }, agentOutput);
-            }
-            agentBtn.disabled = false;
-            updateStatus('status-dot', 'status-text', 'connected');
-        }
+        agentWS.send(input);
     });
 
-    document.querySelectorAll('.example-chip:not(.orch-example)').forEach(chip => {
+    document.querySelectorAll('.example-chip:not(.orch-example):not(.task-example)').forEach(chip => {
         chip.addEventListener('click', () => {
             agentInput.value = chip.dataset.prompt;
             agentInput.focus();
@@ -84,7 +134,30 @@ document.addEventListener('DOMContentLoaded', () => {
     const orchOutput = document.getElementById('orch-output');
     let orchMode = 'pipeline';
 
-    // Mode toggle buttons
+    const orchFlowConfigs = {
+        pipeline: [
+            ['goal', 'Goal'], ['researcher', 'Researcher'], ['writer', 'Writer'], ['critic', 'Critic'], ['output', 'Output']
+        ],
+        supervisor: [
+            ['goal', 'Goal'], ['supervisor', 'Supervisor'], ['researcher', 'Researcher'], ['writer', 'Writer'], ['critic', 'Critic'], ['synthesize', 'Synthesize'], ['output', 'Output']
+        ]
+    };
+
+    function renderOrchFlow(mode) {
+        const bar = document.getElementById('orch-flow');
+        const steps = orchFlowConfigs[mode];
+        bar.innerHTML = '<span class="flow-label">Flow:</span>';
+        steps.forEach((s, i) => {
+            if (i > 0) bar.appendChild(Object.assign(document.createElement('span'), { className: 'flow-dot' }));
+            const el = document.createElement('span');
+            el.className = 'flow-step';
+            el.dataset.step = s[0];
+            el.textContent = s[1];
+            bar.appendChild(el);
+        });
+    }
+    renderOrchFlow('pipeline');
+
     document.querySelectorAll('.orch-mode-btn').forEach(btn => {
         btn.addEventListener('click', () => {
             document.querySelectorAll('.orch-mode-btn').forEach(b => {
@@ -94,33 +167,157 @@ document.addEventListener('DOMContentLoaded', () => {
             btn.classList.add('active');
             btn.style.background = '';
             orchMode = btn.dataset.mode;
+            renderOrchFlow(orchMode);
         });
     });
 
-    orchBtn.addEventListener('click', async () => {
+    const orchWS = new OrchWSClient(
+        (event) => handleOrchEvent(event),
+        (status) => updateStatus('orch-status-dot', 'orch-status-text', status)
+    );
+    orchWS.connect();
+
+    function handleOrchEvent(event) {
+        const agentColor = AGENT_COLORS[event.agent_name] || AGENT_COLORS.default;
+
+        // Flow bar highlighting
+        if (event.type === 'agent_start') {
+            if (event.agent_name === 'supervisor' && event.data.phase === 'planning') {
+                flowActivate('orch-flow', 'supervisor');
+            } else if (event.agent_name === 'supervisor' && event.data.phase === 'synthesis') {
+                flowActivate('orch-flow', 'synthesize');
+            } else if (event.agent_name !== 'orchestrator') {
+                flowActivate('orch-flow', event.agent_name);
+            }
+        } else if (event.type === 'orchestration_complete') {
+            flowComplete('orch-flow');
+        }
+
+        switch (event.type) {
+            case 'agent_start': {
+                const div = document.createElement('div');
+                div.className = 'event event-agent_start';
+                div.setAttribute('data-agent', event.agent_name);
+                let detail = '';
+                if (event.data.phase) detail = `Phase: ${event.data.phase}`;
+                else if (event.data.task) detail = event.data.task;
+                else if (event.data.input_preview) detail = event.data.input_preview;
+                div.innerHTML = `<div class="event-label" style="color:${agentColor}"><span class="spinner"></span> ▶ ${event.agent_name} starting</div>` +
+                    (detail ? `<div class="event-content">${detail}</div>` : '');
+                orchOutput.appendChild(div);
+                break;
+            }
+            case 'thinking': {
+                const div = document.createElement('div');
+                div.className = 'event event-thinking';
+                div.innerHTML = `<div class="event-content" style="color:${agentColor}"><span class="spinner"></span> ${event.agent_name || 'Agent'} is thinking...</div>`;
+                orchOutput.appendChild(div);
+                break;
+            }
+            case 'token': {
+                // Find or create streaming div for current agent
+                let streamDiv = orchOutput.querySelector(`.streaming-text[data-agent="${event.agent_name}"]`);
+                if (!streamDiv) {
+                    const wrapper = document.createElement('div');
+                    wrapper.className = 'event event-token';
+                    const label = document.createElement('div');
+                    label.className = 'event-label';
+                    label.textContent = event.agent_name || 'Agent';
+                    label.style.color = agentColor;
+                    streamDiv = document.createElement('div');
+                    streamDiv.className = 'event-content streaming-text';
+                    streamDiv.setAttribute('data-agent', event.agent_name);
+                    wrapper.appendChild(label);
+                    wrapper.appendChild(streamDiv);
+                    orchOutput.appendChild(wrapper);
+                }
+                streamDiv.textContent += event.data.token || event.data.content || '';
+                break;
+            }
+            case 'tool_call': {
+                const div = document.createElement('div');
+                div.className = 'event event-tool_call';
+                div.innerHTML = `<div class="event-label" style="color:${agentColor}">🔧 ${event.agent_name || 'Agent'} → ${event.data.tool}</div>` +
+                    `<div class="event-content">${JSON.stringify(event.data.arguments, null, 2)}</div>`;
+                orchOutput.appendChild(div);
+                break;
+            }
+            case 'tool_result': {
+                const div = document.createElement('div');
+                div.className = 'event event-tool_result';
+                div.innerHTML = `<div class="event-label">✅ ${event.data.tool} result</div>` +
+                    `<div class="event-content">${event.data.result}</div>`;
+                orchOutput.appendChild(div);
+                break;
+            }
+            case 'answer': {
+                // Agent's final answer — remove its streaming div and show nothing
+                // (the agent_complete event will show the summary)
+                orchOutput.querySelectorAll(`.streaming-text[data-agent="${event.agent_name}"]`).forEach(el => el.closest('.event')?.remove());
+                orchOutput.querySelectorAll('.event-thinking').forEach(el => el.remove());
+                break;
+            }
+            case 'agent_complete': {
+                // Remove thinking indicators and streaming divs for this agent
+                orchOutput.querySelectorAll('.event-thinking').forEach(el => el.remove());
+                orchOutput.querySelectorAll(`.streaming-text[data-agent="${event.agent_name}"]`).forEach(el => el.closest('.event')?.remove());
+                // Replace the most recent agent_start spinner with a checkmark
+                const startDivs = orchOutput.querySelectorAll(`.event-agent_start[data-agent="${event.agent_name}"]`);
+                const startDiv = startDivs[startDivs.length - 1];
+                if (startDiv) {
+                    const label = startDiv.querySelector('.event-label');
+                    if (label) label.innerHTML = `<span style="color:${agentColor}">✓ ${event.agent_name} complete</span>`;
+                }
+                const div = document.createElement('div');
+                div.className = 'event event-agent_complete';
+                div.innerHTML = `<div class="event-label" style="color:${agentColor}">✓ ${event.agent_name} complete</div>` +
+                    `<div class="event-content">${event.data.output_preview || event.data.plan || ''}</div>`;
+                orchOutput.appendChild(div);
+                break;
+            }
+            case 'orchestration_complete': {
+                // Remove any remaining streaming divs and spinners
+                orchOutput.querySelectorAll('.streaming-text').forEach(el => el.closest('.event')?.remove());
+                orchOutput.querySelectorAll('.event-thinking').forEach(el => el.remove());
+                orchOutput.querySelectorAll('.spinner').forEach(el => el.remove());
+                const div = document.createElement('div');
+                div.className = 'event event-orchestration_complete';
+                div.innerHTML = `<div class="event-label" style="color:${AGENT_COLORS.orchestrator}">🏁 Orchestration Complete</div>` +
+                    `<div class="event-content" style="white-space:pre-wrap">${event.data.final_output}</div>`;
+                orchOutput.appendChild(div);
+                orchBtn.disabled = false;
+                updateStatus('orch-status-dot', 'orch-status-text', 'connected');
+                break;
+            }
+            case 'error': {
+                const div = document.createElement('div');
+                div.className = 'event event-error';
+                div.innerHTML = `<div class="event-label">❌ Error</div><div class="event-content">${event.data.message}</div>`;
+                orchOutput.appendChild(div);
+                orchBtn.disabled = false;
+                updateStatus('orch-status-dot', 'orch-status-text', 'connected');
+                break;
+            }
+            default: {
+                const div = document.createElement('div');
+                div.className = `event event-${event.type}`;
+                div.innerHTML = `<div class="event-label" style="color:${agentColor}">${event.agent_name || ''}: ${event.type}</div>` +
+                    `<div class="event-content">${JSON.stringify(event.data)}</div>`;
+                orchOutput.appendChild(div);
+            }
+        }
+        orchOutput.scrollTop = orchOutput.scrollHeight;
+    }
+
+    orchBtn.addEventListener('click', () => {
         const goal = orchInput.value.trim();
         if (!goal) return;
-
         orchOutput.innerHTML = '';
         orchBtn.disabled = true;
+        flowReset('orch-flow');
+        flowActivate('orch-flow', 'goal');
         updateStatus('orch-status-dot', 'orch-status-text', 'running');
-
-        try {
-            const { ok, data } = await safeFetch('api/agents/orchestrate', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ goal, mode: orchMode }),
-            });
-            if (!ok) {
-                renderEvent({ type: 'error', agent_name: 'system', data: { message: data.detail || 'Request failed' } }, orchOutput);
-            } else {
-                data.events.forEach(e => renderEvent(e, orchOutput));
-            }
-        } catch (err) {
-            renderEvent({ type: 'error', agent_name: 'system', data: { message: err.message } }, orchOutput);
-        }
-        orchBtn.disabled = false;
-        updateStatus('orch-status-dot', 'orch-status-text', 'connected');
+        orchWS.send(goal, orchMode);
     });
 
     document.querySelectorAll('.orch-example').forEach(chip => {
@@ -137,47 +334,192 @@ document.addEventListener('DOMContentLoaded', () => {
     const taskPlan = document.getElementById('task-plan');
     const taskPlanSteps = document.getElementById('task-plan-steps');
 
-    taskBtn.addEventListener('click', async () => {
+    const taskWS = new TaskWSClient(
+        (event) => handleTaskEvent(event),
+        (status) => updateStatus('task-status-dot', 'task-status-text', status)
+    );
+    taskWS.connect();
+
+    function handleTaskEvent(event) {
+        // Flow bar highlighting
+        if (event.type === 'planning') flowActivate('task-flow', 'planner');
+        else if (event.type === 'plan_created') flowActivate('task-flow', 'execute');
+        else if (event.type === 'step_start') flowActivate('task-flow', 'execute');
+        else if (event.type === 'replanning') flowActivate('task-flow', 'replan');
+        else if (event.type === 'plan_revised') flowActivate('task-flow', 'execute');
+        else if (event.type === 'task_complete') flowComplete('task-flow');
+
+        switch (event.type) {
+            case 'planning': {
+                const div = document.createElement('div');
+                div.className = 'event event-thinking';
+                div.innerHTML = `<div class="event-content"><span class="spinner"></span> Planning...</div>`;
+                taskOutput.appendChild(div);
+                break;
+            }
+            case 'plan_created': {
+                // Remove planning indicator
+                taskOutput.querySelectorAll('.event-thinking').forEach(el => el.remove());
+                const steps = event.data.steps || [];
+                taskPlan.style.display = 'block';
+                taskPlanSteps.innerHTML = '';
+                steps.forEach(step => {
+                    const stepEl = document.createElement('div');
+                    stepEl.className = 'task-step';
+                    stepEl.id = `task-step-${step.step}`;
+                    stepEl.innerHTML = `<span class="step-status">○</span> <strong>Step ${step.step}:</strong> ${step.action}`;
+                    taskPlanSteps.appendChild(stepEl);
+                });
+                const div = document.createElement('div');
+                div.className = 'event event-plan_created';
+                div.innerHTML = `<div class="event-label" style="color:#6366f1">📋 Plan Created</div>` +
+                    `<div class="event-content">${steps.length} steps: ${steps.map(s => s.action).join(' → ')}</div>`;
+                taskOutput.appendChild(div);
+                break;
+            }
+            case 'step_start': {
+                const stepEl = document.getElementById(`task-step-${event.data.step}`);
+                if (stepEl) {
+                    stepEl.classList.add('running');
+                    stepEl.querySelector('.step-status').innerHTML = '<span class="spinner"></span>';
+                }
+                const div = document.createElement('div');
+                div.className = 'event event-step_start';
+                div.setAttribute('data-step', event.data.step);
+                div.innerHTML = `<div class="event-label" style="color:#f59e0b"><span class="spinner"></span> ▶ Step ${event.data.step}</div>` +
+                    `<div class="event-content">${event.data.action || ''}</div>`;
+                taskOutput.appendChild(div);
+                break;
+            }
+            case 'thinking': {
+                const div = document.createElement('div');
+                div.className = 'event event-thinking';
+                div.innerHTML = `<div class="event-content"><span class="spinner"></span> Executing step...</div>`;
+                taskOutput.appendChild(div);
+                break;
+            }
+            case 'token': {
+                // Stream text under current step
+                let streamDiv = taskOutput.querySelector('.streaming-text');
+                if (!streamDiv) {
+                    const wrapper = document.createElement('div');
+                    wrapper.className = 'event event-token';
+                    streamDiv = document.createElement('div');
+                    streamDiv.className = 'event-content streaming-text';
+                    wrapper.appendChild(streamDiv);
+                    taskOutput.appendChild(wrapper);
+                }
+                streamDiv.textContent += event.data.token || event.data.content || '';
+                break;
+            }
+            case 'answer': {
+                // Inner agent answer — clean up streaming, the step_complete will show summary
+                taskOutput.querySelectorAll('.streaming-text').forEach(el => el.closest('.event')?.remove());
+                taskOutput.querySelectorAll('.event-thinking').forEach(el => el.remove());
+                break;
+            }
+            case 'step_complete': {
+                // Remove streaming divs and thinking indicators
+                taskOutput.querySelectorAll('.streaming-text').forEach(el => el.closest('.event')?.remove());
+                taskOutput.querySelectorAll('.event-thinking').forEach(el => el.remove());
+                // Replace step_start spinner with checkmark
+                const startEvent = taskOutput.querySelector(`.event-step_start[data-step="${event.data.step}"]`);
+                if (startEvent) {
+                    const label = startEvent.querySelector('.event-label');
+                    if (label) label.innerHTML = `<span style="color:#22c55e">✓ Step ${event.data.step}</span>`;
+                }
+                const stepEl = document.getElementById(`task-step-${event.data.step}`);
+                if (stepEl) {
+                    stepEl.classList.remove('running');
+                    stepEl.classList.add('completed');
+                    stepEl.querySelector('.step-status').textContent = '✓';
+                    stepEl.querySelector('.step-status').classList.add('completed');
+                }
+                const div = document.createElement('div');
+                div.className = 'event event-step_complete';
+                div.innerHTML = `<div class="event-label" style="color:#22c55e">✓ Step ${event.data.step} Complete</div>` +
+                    `<div class="event-content">${event.data.output_preview || ''}</div>`;
+                taskOutput.appendChild(div);
+                break;
+            }
+            case 'step_failed': {
+                taskOutput.querySelectorAll('.streaming-text').forEach(el => el.closest('.event').remove());
+                taskOutput.querySelectorAll('.event-thinking').forEach(el => el.remove());
+                const stepEl = document.getElementById(`task-step-${event.data.step}`);
+                if (stepEl) {
+                    stepEl.classList.remove('running');
+                    stepEl.classList.add('failed');
+                    stepEl.querySelector('.step-status').textContent = '✗';
+                    stepEl.querySelector('.step-status').classList.add('failed');
+                }
+                const div = document.createElement('div');
+                div.className = 'event event-step_failed';
+                div.innerHTML = `<div class="event-label" style="color:#ef4444">✗ Step ${event.data.step} Failed</div>` +
+                    `<div class="event-content">${event.data.error || ''}</div>`;
+                taskOutput.appendChild(div);
+                break;
+            }
+            case 'replanning': {
+                const div = document.createElement('div');
+                div.className = 'event event-thinking';
+                div.innerHTML = `<div class="event-content"><span class="spinner"></span> Re-planning (attempt ${event.data.attempt})...</div>`;
+                taskOutput.appendChild(div);
+                break;
+            }
+            case 'plan_revised': {
+                taskOutput.querySelectorAll('.event-thinking').forEach(el => el.remove());
+                const newSteps = event.data.steps || [];
+                const div = document.createElement('div');
+                div.className = 'event event-plan_revised';
+                div.innerHTML = `<div class="event-label" style="color:#6366f1">📋 Plan Revised</div>` +
+                    `<div class="event-content">${newSteps.length} remaining steps</div>`;
+                taskOutput.appendChild(div);
+                break;
+            }
+            case 'task_complete': {
+                // Clean up streaming and thinking
+                taskOutput.querySelectorAll('.streaming-text').forEach(el => el.closest('.event').remove());
+                taskOutput.querySelectorAll('.event-thinking').forEach(el => el.remove());
+                const div = document.createElement('div');
+                div.className = 'event event-task_complete';
+                div.innerHTML = `<div class="event-label" style="color:#6366f1">🏁 Task Complete</div>` +
+                    `<div class="event-content" style="white-space:pre-wrap">${event.data.final_output || ''}</div>`;
+                taskOutput.appendChild(div);
+                taskBtn.disabled = false;
+                updateStatus('task-status-dot', 'task-status-text', 'connected');
+                break;
+            }
+            case 'error': {
+                const div = document.createElement('div');
+                div.className = 'event event-error';
+                div.innerHTML = `<div class="event-label">❌ Error</div><div class="event-content">${event.data.message}</div>`;
+                taskOutput.appendChild(div);
+                taskBtn.disabled = false;
+                updateStatus('task-status-dot', 'task-status-text', 'connected');
+                break;
+            }
+            default: {
+                const div = document.createElement('div');
+                div.className = `event event-${event.type}`;
+                div.innerHTML = `<div class="event-label">${event.type}</div>` +
+                    `<div class="event-content">${JSON.stringify(event.data)}</div>`;
+                taskOutput.appendChild(div);
+            }
+        }
+        taskOutput.scrollTop = taskOutput.scrollHeight;
+    }
+
+    taskBtn.addEventListener('click', () => {
         const goal = taskInput.value.trim();
         if (!goal) return;
-
         taskOutput.innerHTML = '';
         taskPlan.style.display = 'none';
         taskPlanSteps.innerHTML = '';
         taskBtn.disabled = true;
+        flowReset('task-flow');
+        flowActivate('task-flow', 'goal');
         updateStatus('task-status-dot', 'task-status-text', 'running');
-
-        try {
-            const { ok, data } = await safeFetch('api/tasks', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ goal }),
-            });
-            if (!ok) {
-                renderTaskEvent({ type: 'error', data: { message: data.detail || 'Request failed' } }, taskOutput);
-            } else {
-                // Show plan
-                if (data.plan && data.plan.length > 0) {
-                    taskPlan.style.display = 'block';
-                    data.plan.forEach(step => {
-                        const stepEl = document.createElement('div');
-                        stepEl.className = 'task-step';
-                        stepEl.id = `task-step-${step.step}`;
-                        const stepResult = (data.step_results || []).find(r => r.step === step.step);
-                        const statusClass = stepResult ? (stepResult.status === 'completed' ? 'completed' : 'failed') : '';
-                        const statusIcon = stepResult ? (stepResult.status === 'completed' ? '✓' : '✗') : '○';
-                        stepEl.innerHTML = `<span class="step-status ${statusClass}">${statusIcon}</span> <strong>Step ${step.step}:</strong> ${step.action}`;
-                        taskPlanSteps.appendChild(stepEl);
-                    });
-                }
-                // Show events
-                (data.events || []).forEach(e => renderTaskEvent(e, taskOutput));
-            }
-        } catch (err) {
-            renderTaskEvent({ type: 'error', data: { message: err.message } }, taskOutput);
-        }
-        taskBtn.disabled = false;
-        updateStatus('task-status-dot', 'task-status-text', 'connected');
+        taskWS.send(goal);
     });
 
     document.querySelectorAll('.task-example').forEach(chip => {
@@ -191,22 +533,48 @@ document.addEventListener('DOMContentLoaded', () => {
     tabs.forEach(tab => {
         tab.addEventListener('click', () => {
             if (tab.dataset.tab === 'workflow-builder') {
-                // Delay slightly so the tab content is visible before Drawflow measures
                 setTimeout(() => initWorkflowBuilder(), 50);
             }
         });
     });
 });
 
-// ── Shared helpers ────────────────────────────────────────
+// ── Flow bar helpers ─────────────────────────────────────
 
-async function safeFetch(url, opts) {
-    const resp = await fetch(url, opts);
-    let data;
-    const text = await resp.text();
-    try { data = JSON.parse(text); } catch { data = { detail: text || `HTTP ${resp.status}` }; }
-    return { ok: resp.ok, data };
+function flowActivate(barId, stepName) {
+    const bar = document.getElementById(barId);
+    if (!bar) return;
+    bar.querySelectorAll('.flow-step').forEach(s => {
+        if (s.classList.contains('active')) {
+            s.classList.remove('active');
+            s.classList.add('done');
+        }
+    });
+    const step = bar.querySelector(`.flow-step[data-step="${stepName}"]`);
+    if (step) {
+        step.classList.remove('done');
+        step.classList.add('active');
+    }
 }
+
+function flowComplete(barId) {
+    const bar = document.getElementById(barId);
+    if (!bar) return;
+    bar.querySelectorAll('.flow-step').forEach(s => {
+        s.classList.remove('active');
+        s.classList.add('done');
+    });
+}
+
+function flowReset(barId) {
+    const bar = document.getElementById(barId);
+    if (!bar) return;
+    bar.querySelectorAll('.flow-step').forEach(s => {
+        s.classList.remove('active', 'done');
+    });
+}
+
+// ── Shared helpers ────────────────────────────────────────
 
 const AGENT_COLORS = {
     planner: '#a78bfa',
@@ -224,139 +592,4 @@ function updateStatus(dotId, textId, status) {
     const text = document.getElementById(textId);
     if (dot) dot.className = 'status-dot ' + status;
     if (text) text.textContent = status.charAt(0).toUpperCase() + status.slice(1);
-}
-
-function renderTaskEvent(event, container) {
-    const div = document.createElement('div');
-    div.className = `event event-${event.type}`;
-
-    const label = document.createElement('div');
-    label.className = 'event-label';
-
-    const content = document.createElement('div');
-    content.className = 'event-content';
-
-    switch (event.type) {
-        case 'planning':
-            label.textContent = '🧠 Planning';
-            label.style.color = '#a78bfa';
-            content.textContent = `Decomposing goal: ${event.data.goal || ''}`;
-            break;
-        case 'plan_created':
-            label.textContent = '📋 Plan Created';
-            label.style.color = '#6366f1';
-            const steps = event.data.steps || [];
-            content.textContent = `${steps.length} steps: ${steps.map(s => s.action).join(' → ')}`;
-            break;
-        case 'step_start':
-            label.textContent = `▶ Step ${event.data.step}`;
-            label.style.color = '#f59e0b';
-            content.textContent = event.data.action;
-            // Highlight step in plan
-            const startEl = document.getElementById(`task-step-${event.data.step}`);
-            if (startEl) startEl.classList.add('running');
-            break;
-        case 'step_complete':
-            label.textContent = `✓ Step ${event.data.step} Complete`;
-            label.style.color = '#22c55e';
-            content.textContent = event.data.output_preview || '';
-            break;
-        case 'step_failed':
-            label.textContent = `✗ Step ${event.data.step} Failed`;
-            label.style.color = '#ef4444';
-            content.textContent = event.data.error || '';
-            break;
-        case 'replanning':
-            label.textContent = `🔄 Re-planning (attempt ${event.data.attempt})`;
-            label.style.color = '#a78bfa';
-            break;
-        case 'plan_revised':
-            label.textContent = '📋 Plan Revised';
-            label.style.color = '#6366f1';
-            const newSteps = event.data.steps || [];
-            content.textContent = `${newSteps.length} remaining steps`;
-            break;
-        case 'task_complete':
-            label.textContent = '🏁 Task Complete';
-            label.style.color = '#6366f1';
-            content.textContent = event.data.final_output || '';
-            content.style.whiteSpace = 'pre-wrap';
-            break;
-        case 'error':
-            label.textContent = '❌ Error';
-            content.textContent = event.data.message;
-            break;
-        default:
-            label.textContent = event.type;
-            content.textContent = JSON.stringify(event.data);
-    }
-
-    div.appendChild(label);
-    div.appendChild(content);
-    container.appendChild(div);
-    container.scrollTop = container.scrollHeight;
-}
-
-function renderEvent(event, container) {
-    const div = document.createElement('div');
-    div.className = `event event-${event.type}`;
-
-    const label = document.createElement('div');
-    label.className = 'event-label';
-
-    const content = document.createElement('div');
-    content.className = 'event-content';
-
-    const agentColor = AGENT_COLORS[event.agent_name] || AGENT_COLORS.default;
-
-    switch (event.type) {
-        case 'tool_call':
-            label.textContent = `🔧 ${event.agent_name} → ${event.data.tool}`;
-            label.style.color = agentColor;
-            content.textContent = JSON.stringify(event.data.arguments, null, 2);
-            break;
-        case 'tool_result':
-            label.textContent = `✅ ${event.data.tool} result`;
-            content.textContent = event.data.result;
-            break;
-        case 'answer':
-            label.textContent = `💡 ${event.agent_name}`;
-            label.style.color = agentColor;
-            content.textContent = event.data.content;
-            break;
-        case 'agent_start':
-            label.textContent = `▶ ${event.agent_name} starting`;
-            label.style.color = agentColor;
-            if (event.data.phase) {
-                content.textContent = `Phase: ${event.data.phase}`;
-            } else if (event.data.task) {
-                content.textContent = event.data.task;
-            } else if (event.data.input_preview) {
-                content.textContent = event.data.input_preview;
-            }
-            break;
-        case 'agent_complete':
-            label.textContent = `✓ ${event.agent_name} complete`;
-            label.style.color = agentColor;
-            content.textContent = event.data.output_preview || event.data.plan || '';
-            break;
-        case 'orchestration_complete':
-            label.textContent = `🏁 Orchestration Complete`;
-            label.style.color = AGENT_COLORS.orchestrator;
-            content.textContent = event.data.final_output;
-            break;
-        case 'error':
-            label.textContent = `❌ Error`;
-            content.textContent = event.data.message;
-            break;
-        default:
-            label.textContent = `${event.agent_name}: ${event.type}`;
-            label.style.color = agentColor;
-            content.textContent = JSON.stringify(event.data);
-    }
-
-    div.appendChild(label);
-    div.appendChild(content);
-    container.appendChild(div);
-    container.scrollTop = container.scrollHeight;
 }

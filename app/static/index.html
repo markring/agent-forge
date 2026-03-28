@@ -26,8 +26,20 @@
         <div id="single-agent" class="tab-content active">
             <div class="status">
                 <span class="status-dot" id="status-dot"></span>
-                <span id="status-text">Ready</span>
-                <button class="btn" id="ws-toggle" style="margin-left: auto; padding: 0.4rem 0.8rem; font-size: 0.8rem;">Mode: REST</button>
+                <span id="status-text">Connecting...</span>
+            </div>
+
+            <div class="flow-bar" id="agent-flow">
+                <span class="flow-label">Flow:</span>
+                <span class="flow-step" data-step="prompt">Prompt</span>
+                <span class="flow-dot"></span>
+                <span class="flow-step" data-step="llm">LLM</span>
+                <span class="flow-dot"></span>
+                <span class="flow-step" data-step="tool">Tool</span>
+                <span class="flow-dot"></span>
+                <span class="flow-step" data-step="result">Result</span>
+                <span class="flow-dot"></span>
+                <span class="flow-step" data-step="answer">Answer</span>
             </div>
 
             <div class="input-group">
@@ -53,17 +65,14 @@
         <div id="orchestration" class="tab-content">
             <div class="status">
                 <span class="status-dot" id="orch-status-dot"></span>
-                <span id="orch-status-text">Ready</span>
+                <span id="orch-status-text">Connecting...</span>
                 <div style="margin-left: auto; display: flex; gap: 0.5rem;">
                     <button class="btn orch-mode-btn active" data-mode="pipeline" style="padding: 0.4rem 0.8rem; font-size: 0.8rem;">Pipeline</button>
                     <button class="btn orch-mode-btn" data-mode="supervisor" style="padding: 0.4rem 0.8rem; font-size: 0.8rem; background: var(--surface-2);">Supervisor</button>
                 </div>
             </div>
 
-            <p style="color: var(--text-muted); font-size: 0.85rem; margin-bottom: 1rem;">
-                <strong>Pipeline:</strong> Researcher → Writer → Critic (sequential handoff)<br>
-                <strong>Supervisor:</strong> Planner delegates to specialists, then synthesizes results
-            </p>
+            <div class="flow-bar" id="orch-flow"></div>
 
             <div class="input-group">
                 <textarea id="orch-input" placeholder="Enter a goal for the multi-agent team..." rows="2"></textarea>
@@ -156,12 +165,21 @@
         <div id="task-decomposer" class="tab-content">
             <div class="status">
                 <span class="status-dot" id="task-status-dot"></span>
-                <span id="task-status-text">Ready</span>
+                <span id="task-status-text">Connecting...</span>
             </div>
 
-            <p style="color: var(--text-muted); font-size: 0.85rem; margin-bottom: 1rem;">
-                Give the system a high-level goal. It will decompose it into steps, execute each one, and re-plan if needed.
-            </p>
+            <div class="flow-bar" id="task-flow">
+                <span class="flow-label">Flow:</span>
+                <span class="flow-step" data-step="goal">Goal</span>
+                <span class="flow-dot"></span>
+                <span class="flow-step" data-step="planner">Planner</span>
+                <span class="flow-dot"></span>
+                <span class="flow-step" data-step="execute">Execute</span>
+                <span class="flow-dot"></span>
+                <span class="flow-step" data-step="replan">Re-plan</span>
+                <span class="flow-dot"></span>
+                <span class="flow-step" data-step="synthesis">Synthesis</span>
+            </div>
 
             <div class="input-group">
                 <textarea id="task-input" placeholder="Enter a high-level goal..." rows="2"></textarea>

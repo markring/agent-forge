@@ -6,6 +6,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 
+from app.config import settings
 from app.database import init_db
 from app.middleware import RateLimitMiddleware
 from app.routers import agents, tasks, workflows, ws
@@ -24,7 +25,7 @@ def create_app() -> FastAPI:
         title="Agent Forge",
         description="An agentic workflow platform — multi-agent orchestration, visual workflow builder, and task-based goal decomposition",
         version="0.1.0",
-        root_path="/agent-forge",
+        root_path=settings.root_path,
         lifespan=lifespan,
     )
 
@@ -42,7 +43,7 @@ def create_app() -> FastAPI:
         logger.exception("Unhandled error on %s %s", request.method, request.url.path)
         return JSONResponse(
             status_code=500,
-            content={"detail": "An internal error occurred. Please try again."},
+            content={"detail": "Internal server error"},
         )
 
     app.include_router(agents.router)

@@ -132,10 +132,19 @@ class Agent:
 
         while iterations < self.max_iterations:
             iterations += 1
+            yield AgentEvent(
+                type=AgentEventType.THINKING,
+                agent_name=self.name,
+                data={"iteration": iterations},
+            )
+
             response = await self.llm.complete(messages, tools=tools, system=self.system_prompt)
 
             if not response.tool_calls:
                 answer = response.content or ""
+                # Stream the answer token by token
+                async for token_event in self._stream_answer(messages, tools):
+                    yield token_event
                 yield AgentEvent(
                     type=AgentEventType.ANSWER,
                     agent_name=self.name,
@@ -176,3 +185,20 @@ class Agent:
             agent_name=self.name,
             data={"message": f"Max iterations ({self.max_iterations}) reached"},
         )
+
+    async def _stream_answer(
+        self,
+        messages: list[Message | AssistantMessage | ToolResult],
+        tools: list[Any] | None,
+    ) -> AsyncIterator[AgentEvent]:
+        """Stream the final answer using the LLM's streaming API."""
+        try:
+            async for token in self.llm.stream(messages, system=self.system_prompt):
+                yield AgentEvent(
+                    type=AgentEventType.TOKEN,
+                    agent_name=self.name,
+                    data={"token": token},
+                )
+        except Exception:
+            # If streaming fails, skip — the full answer is still sent as ANSWER event
+            pass

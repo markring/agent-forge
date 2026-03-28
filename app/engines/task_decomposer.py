@@ -190,15 +190,25 @@ class TaskDecomposer:
             executor = create_executor(self.llm)
 
             try:
-                result = await executor.run(context)
+                answer = ""
+                async for evt in executor.run_stream(context):
+                    # Forward thinking and token events with step context
+                    if evt.type.value in ("thinking", "token"):
+                        yield TaskEvent(
+                            type=evt.type.value,
+                            data={"step": step.step, **evt.data},
+                        )
+                    elif evt.type.value == "answer":
+                        answer = evt.data.get("content", "")
+
                 sr = StepResult(
                     step=step.step, action=step.action,
-                    status="completed", output=result.answer,
+                    status="completed", output=answer,
                 )
                 step_results.append(sr)
                 yield TaskEvent(
                     type="step_complete",
-                    data={"step": step.step, "output_preview": result.answer[:300]},
+                    data={"step": step.step, "output_preview": answer[:300]},
                 )
             except Exception as e:
                 sr = StepResult(

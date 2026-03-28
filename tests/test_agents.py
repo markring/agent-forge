@@ -156,9 +156,11 @@ class TestAgent:
         async for event in agent.run_stream("Hello"):
             events.append(event)
 
-        assert len(events) == 1
-        assert events[0].type.value == "answer"
-        assert events[0].data["content"] == "Streamed response"
+        # Expect thinking + token stream + answer events
+        event_types = [e.type.value for e in events]
+        assert "thinking" in event_types
+        assert event_types[-1] == "answer"
+        assert events[-1].data["content"] == "Streamed response"
 
 
 class TestToolRegistry:
